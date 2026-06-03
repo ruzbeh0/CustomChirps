@@ -11,6 +11,7 @@ namespace CustomChirps.Components
         public ulong Token;        // unique id to look up the payload
         public Entity FinalTarget; // the real building/entity we want linked in the chirp
         public Entity FinalTarget2;
+        public Entity FinalTarget3;
     }
 }
 
@@ -22,6 +23,7 @@ namespace CustomChirps.Systems
         public Entity Sender;                           // desired account/icon
         public Entity Target;                           // optional real building to link
         public Entity Target2;                          // optional second entity for {LINK_2}
+        public Entity Target3;                          // optional third entity for {LINK_3}
         public FixedString128Bytes OverrideSenderName;  // custom sender label for UI
         public ChirpDisplayMode DisplayMode;            // compact by default; large is opt-in
     }
@@ -55,10 +57,15 @@ namespace CustomChirps.Systems
         // -------- Token/marker helpers --------
         public static Entity CreateMarker(EntityManager em, Entity finalTarget, out ulong token)
         {
-            return CreateMarker(em, finalTarget, Entity.Null, out token);
+            return CreateMarker(em, finalTarget, Entity.Null, Entity.Null, out token);
         }
 
         public static Entity CreateMarker(EntityManager em, Entity finalTarget, Entity finalTarget2, out ulong token)
+        {
+            return CreateMarker(em, finalTarget, finalTarget2, Entity.Null, out token);
+        }
+
+        public static Entity CreateMarker(EntityManager em, Entity finalTarget, Entity finalTarget2, Entity finalTarget3, out ulong token)
         {
             lock (_lock) { token = _nextToken++; }
 
@@ -67,7 +74,8 @@ namespace CustomChirps.Systems
             {
                 Token = token,
                 FinalTarget = finalTarget,
-                FinalTarget2 = finalTarget2
+                FinalTarget2 = finalTarget2,
+                FinalTarget3 = finalTarget3
             });
             return e;
         }
@@ -109,6 +117,8 @@ namespace CustomChirps.Systems
 
                     if (marker.FinalTarget2 != Entity.Null)
                         AddUniqueLink(links, marker.FinalTarget2);
+                    if (marker.FinalTarget3 != Entity.Null)
+                        AddUniqueLink(links, marker.FinalTarget3);
 
                     em.DestroyEntity(cand);
                     return true;

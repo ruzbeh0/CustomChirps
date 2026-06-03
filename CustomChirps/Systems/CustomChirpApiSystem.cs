@@ -58,6 +58,7 @@ namespace CustomChirps.Systems
             public DepartmentAccount Dept;
             public Entity Target;
             public Entity Target2;
+            public Entity Target3;
             public string CustomSenderName;
             public Entity SenderEntityOverride;
             public ChirpDisplayMode DisplayMode;
@@ -77,9 +78,29 @@ namespace CustomChirps.Systems
             EnqueueChirp(text, dept, targetEntity, customSenderName, Entity.Null, ChirpDisplayMode.Compact);
         }
 
+        public static void PostChirpWith2Targets(string text, DepartmentAccount dept, Entity targetEntity, Entity targetEntity2, string customSenderName = null)
+        {
+            EnqueueChirp(text, dept, targetEntity, customSenderName, Entity.Null, ChirpDisplayMode.Compact, null, targetEntity2);
+        }
+
+        public static void PostChirpWith3Targets(string text, DepartmentAccount dept, Entity targetEntity, Entity targetEntity2, Entity targetEntity3, string customSenderName = null)
+        {
+            EnqueueChirp(text, dept, targetEntity, customSenderName, Entity.Null, ChirpDisplayMode.Compact, null, targetEntity2, targetEntity3);
+        }
+
         public static void PostLargeChirp(string text, DepartmentAccount dept, Entity targetEntity, string customSenderName = null)
         {
             EnqueueChirp(text, dept, targetEntity, customSenderName, Entity.Null, ChirpDisplayMode.Large);
+        }
+
+        public static void PostLargeChirpWith2Targets(string text, DepartmentAccount dept, Entity targetEntity, Entity targetEntity2, string customSenderName = null)
+        {
+            EnqueueChirp(text, dept, targetEntity, customSenderName, Entity.Null, ChirpDisplayMode.Large, null, targetEntity2);
+        }
+
+        public static void PostLargeChirpWith3Targets(string text, DepartmentAccount dept, Entity targetEntity, Entity targetEntity2, Entity targetEntity3, string customSenderName = null)
+        {
+            EnqueueChirp(text, dept, targetEntity, customSenderName, Entity.Null, ChirpDisplayMode.Large, null, targetEntity2, targetEntity3);
         }
 
         public static void PostLargeChirpWithPortraitImage(
@@ -90,6 +111,29 @@ namespace CustomChirps.Systems
             string customSenderName = null)
         {
             EnqueueChirp(text, dept, targetEntity, customSenderName, Entity.Null, ChirpDisplayMode.Large, portraitImageSource);
+        }
+
+        public static void PostLargeChirpWithPortraitImage2Targets(
+            string text,
+            DepartmentAccount dept,
+            Entity targetEntity,
+            Entity targetEntity2,
+            string portraitImageSource,
+            string customSenderName = null)
+        {
+            EnqueueChirp(text, dept, targetEntity, customSenderName, Entity.Null, ChirpDisplayMode.Large, portraitImageSource, targetEntity2);
+        }
+
+        public static void PostLargeChirpWithPortraitImage3Targets(
+            string text,
+            DepartmentAccount dept,
+            Entity targetEntity,
+            Entity targetEntity2,
+            Entity targetEntity3,
+            string portraitImageSource,
+            string customSenderName = null)
+        {
+            EnqueueChirp(text, dept, targetEntity, customSenderName, Entity.Null, ChirpDisplayMode.Large, portraitImageSource, targetEntity2, targetEntity3);
         }
 
         /// <summary>
@@ -105,9 +149,29 @@ namespace CustomChirps.Systems
             EnqueueChirp(text, default, targetEntity, customSenderName, citizenSenderEntity, ChirpDisplayMode.Compact);
         }
 
+        public static void PostChirpFromEntityWith2Targets(string text, Entity citizenSenderEntity, Entity targetEntity, Entity targetEntity2, string customSenderName = null)
+        {
+            EnqueueChirp(text, default, targetEntity, customSenderName, citizenSenderEntity, ChirpDisplayMode.Compact, null, targetEntity2);
+        }
+
+        public static void PostChirpFromEntityWith3Targets(string text, Entity citizenSenderEntity, Entity targetEntity, Entity targetEntity2, Entity targetEntity3, string customSenderName = null)
+        {
+            EnqueueChirp(text, default, targetEntity, customSenderName, citizenSenderEntity, ChirpDisplayMode.Compact, null, targetEntity2, targetEntity3);
+        }
+
         public static void PostLargeChirpFromEntity(string text, Entity citizenSenderEntity, Entity targetEntity, string customSenderName = null)
         {
             EnqueueChirp(text, default, targetEntity, customSenderName, citizenSenderEntity, ChirpDisplayMode.Large);
+        }
+
+        public static void PostLargeChirpFromEntityWith2Targets(string text, Entity citizenSenderEntity, Entity targetEntity, Entity targetEntity2, string customSenderName = null)
+        {
+            EnqueueChirp(text, default, targetEntity, customSenderName, citizenSenderEntity, ChirpDisplayMode.Large, null, targetEntity2);
+        }
+
+        public static void PostLargeChirpFromEntityWith3Targets(string text, Entity citizenSenderEntity, Entity targetEntity, Entity targetEntity2, Entity targetEntity3, string customSenderName = null)
+        {
+            EnqueueChirp(text, default, targetEntity, customSenderName, citizenSenderEntity, ChirpDisplayMode.Large, null, targetEntity2, targetEntity3);
         }
 
         public static void PostLargeChirpFromEntityWithPortraitImage(
@@ -131,6 +195,18 @@ namespace CustomChirps.Systems
             EnqueueChirp(text, default, targetEntity, customSenderName, citizenSenderEntity, ChirpDisplayMode.Large, portraitImageSource, targetEntity2);
         }
 
+        public static void PostLargeChirpFromEntityWithPortraitImage3Targets(
+            string text,
+            Entity citizenSenderEntity,
+            Entity targetEntity,
+            Entity targetEntity2,
+            Entity targetEntity3,
+            string portraitImageSource,
+            string customSenderName = null)
+        {
+            EnqueueChirp(text, default, targetEntity, customSenderName, citizenSenderEntity, ChirpDisplayMode.Large, portraitImageSource, targetEntity2, targetEntity3);
+        }
+
         private static void EnqueueChirp(
             string text,
             DepartmentAccount dept,
@@ -139,7 +215,8 @@ namespace CustomChirps.Systems
             Entity senderEntityOverride,
             ChirpDisplayMode displayMode,
             string portraitImageSource = null,
-            Entity targetEntity2 = default)
+            Entity targetEntity2 = default,
+            Entity targetEntity3 = default)
         {
             s_requests.Enqueue(new PendingRequest
             {
@@ -147,6 +224,7 @@ namespace CustomChirps.Systems
                 Dept = dept,
                 Target = targetEntity,
                 Target2 = targetEntity2,
+                Target3 = targetEntity3,
                 CustomSenderName = customSenderName,
                 SenderEntityOverride = senderEntityOverride,
                 DisplayMode = displayMode,
@@ -233,7 +311,7 @@ namespace CustomChirps.Systems
 
             // Compose final text (keep your existing formatting; below is the same minimal link insert)
             string finalText = req.Text ?? string.Empty;
-            if ((req.Target != Entity.Null || req.Target2 != Entity.Null) && finalText.IndexOf("{LINK_", StringComparison.Ordinal) < 0)
+            if ((req.Target != Entity.Null || req.Target2 != Entity.Null || req.Target3 != Entity.Null) && finalText.IndexOf("{LINK_", StringComparison.Ordinal) < 0)
                 finalText += " {LINK_1}";
 
             // 1) Collision-resistant key
@@ -261,12 +339,13 @@ namespace CustomChirps.Systems
                 Sender = senderAccount,
                 Target = req.Target,
                 Target2 = req.Target2,
+                Target3 = req.Target3,
                 OverrideSenderName = new Unity.Collections.FixedString128Bytes(req.CustomSenderName ?? ""),
                 DisplayMode = req.DisplayMode
             };
 
             var em = EntityManager;
-            var marker = RuntimeChirpTextBus.CreateMarker(em, req.Target, req.Target2, out var token);
+            var marker = RuntimeChirpTextBus.CreateMarker(em, req.Target, req.Target2, req.Target3, out var token);
             RuntimeChirpTextBus.AddPendingByToken(token, in payload);
 
             var data = new ChirpCreationData

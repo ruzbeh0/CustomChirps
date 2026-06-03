@@ -3,7 +3,7 @@
 **Custom Chirps** lets your mod post custom messages to the in-game Chirper with:
 
 * custom free text
-* a clickable link to any in-world entity (building, park, venue, etc.)
+* up to three clickable links to in-world entities (buildings, parks, venues, etc.)
 * a custom sender label
 * a department icon (chosen from a fixed set of departments)
 
@@ -62,6 +62,7 @@ public static class Example
 ### Notes
 
 * If you provide a target entity (or a prefab that resolves to an entity), and your text does not already contain a `{LINK_*}` token, `{LINK_1}` is automatically appended so the message becomes clickable.
+* Multi-target methods map their entities in order: first target to `{LINK_1}`, second target to `{LINK_2}`, and third target to `{LINK_3}`.
 * `customSenderName` controls the visible sender label in the feed.
 
 ---
@@ -92,6 +93,15 @@ public static void PostLargeChirpFromEntityWithPortraitImage(
     Entity targetEntity2,
     string portraitImageSource,
     string customSenderName = null);
+
+public static void PostLargeChirpFromEntityWithPortraitImage3Targets(
+    string text,
+    Entity citizenSenderEntity,
+    Entity entity,
+    Entity targetEntity2,
+    Entity targetEntity3,
+    string portraitImageSource,
+    string customSenderName = null);
 ```
 
 ```csharp
@@ -118,12 +128,13 @@ CustomChirpsBridge.PostLargeChirpFromEntityWithPortraitImage(
     customSenderName: "Transit Supervisor"
 );
 
-// Citizen sender + secondary target link
-CustomChirpsBridge.PostLargeChirpFromEntityWithPortraitImage(
-    text: text,
+// Citizen sender + secondary and third target links
+CustomChirpsBridge.PostLargeChirpFromEntityWithPortraitImage3Targets(
+    text: "Update for {LINK_1}, coordinated through {LINK_2} near {LINK_3}.",
     citizenSenderEntity: cim,
     entity: busiestStop,
     targetEntity2: districtOffice,
+    targetEntity3: nearbyStation,
     portraitImageSource: "Portraits/Bus/driver.png",
     customSenderName: "Transit Supervisor"
 );
@@ -131,9 +142,9 @@ CustomChirpsBridge.PostLargeChirpFromEntityWithPortraitImage(
 
 Image notes:
 
-* These image overloads create **large chirps** (`customchirps:portraitimg:`). For compact chirps use the non-image `PostChirp` methods.
+* These image methods create **large chirps** (`customchirps:portraitimg:`). For compact chirps use the non-image `PostChirp` methods.
 * `portraitImageSource` supports normal image URLs, `Media/...` assets, `data:` URIs, or relative paths used by the game UI (which are resolved automatically).
-* If there is no `{LINK_1}` in the text and an entity target is provided, the bridge auto-appends `{LINK_1}` like standard posts.
+* If there is no `{LINK_*}` token in the text and an entity target is provided, the bridge auto-appends `{LINK_1}` like standard posts.
 
 ---
 
@@ -241,7 +252,7 @@ namespace SmartTransportation.Localization
 ### 2) Build your localized strings right before posting the chirp
 
 You compose small pieces (like a line label) and then your full message.
-Note: `{LINK_1}` is the clickable token; if you omit it and pass a target entity, Custom Chirps will auto-append it at the end.
+Note: `{LINK_1}`, `{LINK_2}`, and `{LINK_3}` are clickable tokens for the first, second, and third target entities. If you omit all `{LINK_*}` tokens and pass a target entity, Custom Chirps will auto-append `{LINK_1}` at the end.
 
 ```csharp
 // Compose a localized "line label" part: "Bus Line 5", etc.

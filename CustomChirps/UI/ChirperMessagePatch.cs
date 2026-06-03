@@ -41,6 +41,7 @@ namespace CustomChirps.UI
                     var links = em.GetBuffer<Game.Triggers.ChirpEntity>(chirp);
                     AddUniqueLink(links, payload.Target);
                     AddUniqueLink(links, payload.Target2);
+                    AddUniqueLink(links, payload.Target3);
                 }
 
                 // >>> IMPORTANT: stash payload for the sender patch + stamp component
