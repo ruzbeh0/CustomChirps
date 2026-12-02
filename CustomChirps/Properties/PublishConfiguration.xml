@@ -21,16 +21,18 @@ This mod offers an API for other mods to send custom chirps. Is also has an opti
 	<!--Link to the forum post where the mod can be discussed-->
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/custom-chirps-mod.1865705/" />
 	<!--Version of the mod-->
-	<ModVersion Value="0.7" />
+	<ModVersion Value="0.8" />
 	<!--Recommended version of the base game to use the mod-->
-	<GameVersion Value="1.5.*" />
+	<GameVersion Value="1.7.*" />
 	<!--Dependency for the mod, can be set multiple times-->
 	<Dependency Id="" />
 	<!--Required DLC, can be set multiple times. Supported values are "Landmark Buildings", "San Fransisco Set", "Beach Properties", "Urban Promenades", "Modern Architecture"-->
 	<RequiredDLC Value="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
-* Chirps with image can now support three links
+* Updated to work with game version 1.7.0f1.
+* Preserved custom text, sender labels, links and portraits across saves and city loads.
+* Improved request-queue lifecycle, Chirper presentation compatibility and cleanup of unused runtime text and image mappings.
 	</ChangeLog>
 	<!--<ChangeLog>
 	</ChangeLog>-->

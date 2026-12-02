@@ -2,6 +2,8 @@
 using CustomChirps.Components;
 using CustomChirps.Systems;
 using Game;
+using Game.Common;
+using Game.Tools;
 using Game.Prefabs;
 using Game.Triggers;
 using Unity.Collections;
@@ -13,14 +15,17 @@ namespace CustomChirps.Systems
     {
         private EntityQuery _newChirps;
         private Unity.Mathematics.Random _rng;
+        private EntityQuery _markers;
+        private int _pruneCounter;
 
         protected override void OnCreate()
         {
             base.OnCreate();
             _newChirps = new EntityQueryBuilder(Allocator.Temp)
-                .WithAll<Game.Triggers.Chirp, PrefabRef>()
-                .WithNone<ModChirpText>()
+                .WithAll<Game.Triggers.Chirp, PrefabRef, Created>()
+                .WithNone<ModChirpText, Deleted, Temp>()
                 .Build(EntityManager);
+            _markers = GetEntityQuery(ComponentType.ReadWrite<CustomChirpMarker>(), ComponentType.Exclude<Deleted>());
 
             uint seed = (uint)System.Environment.TickCount;
             if (seed == 0) seed = 1;
@@ -30,7 +35,7 @@ namespace CustomChirps.Systems
         protected override void OnUpdate()
         {
             var em = EntityManager;
-            var ecb = new EntityCommandBuffer(Allocator.Temp);
+            using var ecb = new EntityCommandBuffer(Allocator.Temp);
             var allowPct = 100; // keep vanilla when no payload matched
 
             using var entities = _newChirps.ToEntityArray(Allocator.Temp);
@@ -45,6 +50,7 @@ namespace CustomChirps.Systems
                 // Try deterministic marker first
                 ChirpPayload payload;
                 bool matched = RuntimeChirpTextBus.TryConsumeByMarker(em, e, out payload);
+                if (em.HasComponent<Deleted>(e)) continue;
 
                 // If not, fall back to old matching (target → variant → prefab)
                 if (!matched)
@@ -96,10 +102,26 @@ namespace CustomChirps.Systems
                 }
 
                 RuntimeChirpTextBus.RememberAttached(e, payload);
+                RuntimeChirpTextBus.SetCustomLinks(em, e, in payload);
             }
 
             ecb.Playback(em);
-            ecb.Dispose();
+
+            // Only transient owned markers are scanned. A normal marker is
+            // consumed on the next native creation pass; a failed request must
+            // not retain its entity/payload indefinitely.
+            using (var markers = _markers.ToEntityArray(Allocator.Temp))
+                foreach (var markerEntity in markers)
+                {
+                    var marker = em.GetComponentData<CustomChirpMarker>(markerEntity);
+                    if (++marker.UnconsumedPasses >= 16)
+                    {
+                        RuntimeChirpTextBus.CancelToken(marker.Token);
+                        em.AddComponent<Deleted>(markerEntity);
+                    }
+                    else em.SetComponentData(markerEntity, marker);
+                }
+            if ((++_pruneCounter & 63) == 0) RuntimeChirpTextBus.Prune(em);
         }
     }
 }

@@ -1,5 +1,8 @@
 ﻿// Systems/RuntimeChirpTextBus.cs
 using System.Collections.Generic;
+using System.Linq;
+using Game.Common;
+using Game.Tools;
 using Unity.Collections;
 using Unity.Entities;
 
@@ -12,6 +15,7 @@ namespace CustomChirps.Components
         public Entity FinalTarget; // the real building/entity we want linked in the chirp
         public Entity FinalTarget2;
         public Entity FinalTarget3;
+        public int UnconsumedPasses;
     }
 }
 
@@ -104,21 +108,16 @@ namespace CustomChirps.Systems
 
                     bool found;
                     lock (_lock) { found = _byToken.Remove(marker.Token, out payload); }
-                    if (!found) return false;
-
-                    // Replace marker with real target(s), preserving link order for {LINK_1}, {LINK_2}, ...
-                    if (marker.FinalTarget != Entity.Null)
-                        links[i] = new Game.Triggers.ChirpEntity(marker.FinalTarget);
-                    else
+                    if (!found)
                     {
-                        links.RemoveAt(i);
-                        i--;
+                        if (!em.HasComponent<Deleted>(chirp)) em.AddComponent<Deleted>(chirp);
+                        em.DestroyEntity(cand);
+                        return false;
                     }
 
-                    if (marker.FinalTarget2 != Entity.Null)
-                        AddUniqueLink(links, marker.FinalTarget2);
-                    if (marker.FinalTarget3 != Entity.Null)
-                        AddUniqueLink(links, marker.FinalTarget3);
+                    // Native index zero is the sender. Keep exact requested
+                    // slots, including null holes and duplicate entities.
+                    SetCustomLinks(em, chirp, in payload);
 
                     em.DestroyEntity(cand);
                     return true;
@@ -179,8 +178,7 @@ namespace CustomChirps.Systems
                 {
                     if (_pending[i].Prefab == prefab)
                     {
-                        payload = _pending[i].Payload;
-                        _pending.RemoveAt(i);
+                        payload = RemovePendingAt(i).Payload;
                         return true;
                     }
                 }
@@ -224,8 +222,7 @@ namespace CustomChirps.Systems
 
                 if (bestIndex >= 0)
                 {
-                    payload = _pending[bestIndex].Payload;
-                    _pending.RemoveAt(bestIndex);
+                    payload = RemovePendingAt(bestIndex).Payload;
                     return true;
                 }
 
@@ -261,8 +258,62 @@ namespace CustomChirps.Systems
                 _attached.Clear();
                 _byToken.Clear();
                 _nextTicket = 0;
-                _nextToken = 1;
+                // Do not reuse a token while an old native queue/marker can
+                // still exist in the same process during a session change.
             }
+        }
+
+        public static ChirpPayload[] GetPendingAndAttachedPayloads()
+        {
+            lock (_lock) return _pending.Select(item => item.Payload).Concat(_byToken.Values).Concat(_attached.Values).ToArray();
+        }
+
+        public static void Prune(EntityManager em)
+        {
+            lock (_lock)
+            {
+                foreach (var entity in _attached.Keys.ToArray())
+                    if (!em.Exists(entity) || em.HasComponent<Deleted>(entity)) _attached.Remove(entity);
+                for (int i = _pending.Count - 1; i >= 0; i--)
+                    if (!em.Exists(_pending[i].Prefab) || em.HasComponent<Deleted>(_pending[i].Prefab)) RemovePendingAt(i);
+            }
+        }
+
+        public static void CancelToken(ulong token) { lock (_lock) _byToken.Remove(token); }
+
+        public static void SetCustomLinks(EntityManager em, Entity chirp, in ChirpPayload payload)
+        {
+            if (!em.HasBuffer<Game.Triggers.ChirpEntity>(chirp)) return;
+            var links = em.GetBuffer<Game.Triggers.ChirpEntity>(chirp);
+            // A legacy payload may queue its sender change through an ECB;
+            // that write need not have played back before links are normalized.
+            var sender = LiveTarget(em, payload.Sender);
+            if (sender == Entity.Null && em.HasComponent<Game.Triggers.Chirp>(chirp))
+                sender = em.GetComponentData<Game.Triggers.Chirp>(chirp).m_Sender;
+            links.Clear();
+            links.Add(new Game.Triggers.ChirpEntity(sender));
+            // Empty slots are intentional. Even a deleted last target must
+            // leave LINK_3 mapped to an empty native link instead of another
+            // entity or an unresolved placeholder after save/load.
+            links.Add(new Game.Triggers.ChirpEntity(LiveTarget(em, payload.Target)));
+            links.Add(new Game.Triggers.ChirpEntity(LiveTarget(em, payload.Target2)));
+            links.Add(new Game.Triggers.ChirpEntity(LiveTarget(em, payload.Target3)));
+        }
+
+        private static Entity LiveTarget(EntityManager em, Entity target)
+            => target != Entity.Null && em.Exists(target) && !em.HasComponent<Deleted>(target) &&
+                !em.HasComponent<Temp>(target) ? target : Entity.Null;
+
+        private static PendingItem RemovePendingAt(int index)
+        {
+            var item = _pending[index];
+            _pending.RemoveAt(index);
+            if (item.Payload.Target != Entity.Null && _pendingByTarget.TryGetValue(item.Payload.Target, out var list))
+            {
+                list.RemoveAll(candidate => candidate.Ticket == item.Ticket);
+                if (list.Count == 0) _pendingByTarget.Remove(item.Payload.Target);
+            }
+            return item;
         }
 
         private static void AddUniqueLink(DynamicBuffer<Game.Triggers.ChirpEntity> links, Entity target)

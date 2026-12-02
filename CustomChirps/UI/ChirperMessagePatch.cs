@@ -1,14 +1,17 @@
 ﻿// UI/ChirperMessagePatch.cs
 using CustomChirps.Components;
 using CustomChirps.Systems;
+using CustomChirps.Utils;
 using HarmonyLib;
+using System.Reflection;
 using Unity.Entities;
 
 namespace CustomChirps.UI
 {
-    [HarmonyPatch(typeof(Game.UI.InGame.ChirperUISystem), nameof(Game.UI.InGame.ChirperUISystem.GetMessageID))]
+    [HarmonyPatch]
     public static class ChirperMessagePatch
     {
+        static MethodBase TargetMethod() => ChirperPatchContracts.GetMessageID;
         // If we can resolve our payload (marker or attachment), return our runtime key.
         public static bool Prefix(ref string __result, Entity chirp)
         {
@@ -22,7 +25,8 @@ namespace CustomChirps.UI
             if (RuntimeChirpTextBus.TryConsumeByMarker(em, chirp, out var payload))
             {
                 // Set our custom text key on the entity
-                em.AddComponentData(chirp, new ModChirpText { Key = payload.Key });
+                if (em.HasComponent<ModChirpText>(chirp)) em.SetComponentData(chirp, new ModChirpText { Key = payload.Key });
+                else em.AddComponentData(chirp, new ModChirpText { Key = payload.Key });
 
                 // Force sender/icon if needed
                 if (payload.Sender != Entity.Null && em.HasComponent<Game.Triggers.Chirp>(chirp))
@@ -35,19 +39,18 @@ namespace CustomChirps.UI
                     }
                 }
 
-                // Ensure final targets are linked
-                if (em.HasBuffer<Game.Triggers.ChirpEntity>(chirp))
-                {
-                    var links = em.GetBuffer<Game.Triggers.ChirpEntity>(chirp);
-                    AddUniqueLink(links, payload.Target);
-                    AddUniqueLink(links, payload.Target2);
-                    AddUniqueLink(links, payload.Target3);
-                }
+                // Marker consumption owns the exact native link-slot layout.
+                // Appending/deduplicating here would shift LINK_2/LINK_3 when
+                // earlier targets are missing or repeated.
+                RuntimeChirpTextBus.SetCustomLinks(em, chirp, in payload);
 
                 // >>> IMPORTANT: stash payload for the sender patch + stamp component
                 RuntimeChirpTextBus.RememberAttached(chirp, payload);
                 if (payload.OverrideSenderName.Length > 0)
-                    em.AddComponentData(chirp, new OverrideSender { Name = payload.OverrideSenderName });
+                {
+                    if (em.HasComponent<OverrideSender>(chirp)) em.SetComponentData(chirp, new OverrideSender { Name = payload.OverrideSenderName });
+                    else em.AddComponentData(chirp, new OverrideSender { Name = payload.OverrideSenderName });
+                }
 
                 // Provide our message id directly to UI
                 __result = payload.Key.ToString();
@@ -84,18 +87,5 @@ namespace CustomChirps.UI
             }
         }
 
-        private static void AddUniqueLink(DynamicBuffer<Game.Triggers.ChirpEntity> links, Entity target)
-        {
-            if (target == Entity.Null)
-                return;
-
-            for (int i = 0; i < links.Length; i++)
-            {
-                if (links[i].m_Entity == target)
-                    return;
-            }
-
-            links.Add(new Game.Triggers.ChirpEntity(target));
-        }
     }
 }

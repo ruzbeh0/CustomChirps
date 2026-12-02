@@ -3,9 +3,11 @@ using Colossal.IO.AssetDatabase;
 using Colossal.Logging;
 
 using Game;
+using Game.Common;
 using Game.Modding;
 using Game.Prefabs;
 using Game.SceneFlow;
+using Game.Serialization;
 using Game.Triggers;
 using Game.UI.InGame;
 using HarmonyLib;
@@ -28,10 +30,14 @@ namespace CustomChirps
         public static PrefabBase ChirpPrefab;
         public static int VanillaKeepPercent = 0;
         public static Setting m_Setting;
+        private GameManager m_GameManager;
 
         public void OnLoad(UpdateSystem updateSystem)
         {
             log.Info(nameof(OnLoad));
+            Utils.ChirperPatchContracts.Validate();
+            Systems.CustomChirpApiSystem.SetAcceptingRequests(false);
+            ResetRuntimeState();
 
             if (GameManager.instance.modManager.TryGetExecutableAsset(this, out var asset))
                 log.Info($"Current mod asset at {asset.path}");
@@ -41,18 +47,37 @@ namespace CustomChirps
             GameManager.instance.localizationManager.AddSource("en-US", new LocaleEN(m_Setting));
             AssetDatabase.global.LoadSettings(nameof(CustomChirps), m_Setting, new Setting(this));
 
-            // Make our ECS systems run during the game simulation loop
-            // 2) Your spawner stamps ModChirpText (and other markers) on matching chirps
+            // Consume API requests, create native chirps, then attach custom payloads
+            // before the UI phase caches their sender and target links.
             updateSystem.UpdateAfter<CustomChirps.Systems.CustomChirpSpawnerSystem,
-                                     Game.Triggers.CreateChirpSystem>(SystemUpdatePhase.GameSimulation);
+                                     ModificationEndBarrier>(SystemUpdatePhase.ModificationEnd);
 
-            updateSystem.UpdateAt<Systems.CustomChirpApiSystem>(SystemUpdatePhase.GameSimulation);
+            updateSystem.UpdateBefore<Systems.CustomChirpApiSystem, CreateChirpSystem>(SystemUpdatePhase.ModificationEnd);
+            updateSystem.UpdateAfter<Systems.CustomChirpPersistenceSystem,
+                Systems.CustomChirpSpawnerSystem>(SystemUpdatePhase.ModificationEnd);
+            updateSystem.UpdateBefore<PreSerialize<Systems.CustomChirpPersistenceSystem>>(SystemUpdatePhase.Serialize);
             updateSystem.UpdateAt<CustomChirps.Systems.CustomChirpImageSourceUISystem>(SystemUpdatePhase.UIUpdate);
 
 
             var harmony = new Harmony(harmonyID);
             // Harmony.DEBUG = true;
-            harmony.PatchAll(typeof(Mod).Assembly);
+            try
+            {
+                harmony.PatchAll(typeof(Mod).Assembly);
+            }
+            catch
+            {
+                harmony.UnpatchAll(harmonyID);
+                throw;
+            }
+
+            m_GameManager = GameManager.instance;
+            if (m_GameManager != null)
+            {
+                m_GameManager.onGamePreload += OnGamePreload;
+                m_GameManager.onGameLoadingComplete += OnGameLoadingComplete;
+            }
+            Systems.CustomChirpApiSystem.SetAcceptingRequests(true);
 
 
             var patchedMethods = harmony.GetPatchedMethods().ToArray();
@@ -65,12 +90,35 @@ namespace CustomChirps
         public void OnDispose()
         {
             log.Info(nameof(OnDispose));
+            if (m_GameManager != null)
+            {
+                m_GameManager.onGamePreload -= OnGamePreload;
+                m_GameManager.onGameLoadingComplete -= OnGameLoadingComplete;
+                m_GameManager = null;
+            }
+            Systems.CustomChirpApiSystem.SetAcceptingRequests(false);
+            ResetRuntimeState();
+            new Harmony(harmonyID).UnpatchAll(harmonyID);
             if (m_Setting != null)
             {
                 m_Setting.UnregisterInOptionsUI();
                 m_Setting = null;
             }
-            Systems.CustomChirpImageSourceRegistry.Clear();
+        }
+
+        private void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, GameMode mode)
+        {
+            Systems.CustomChirpApiSystem.SetAcceptingRequests(false);
+            ResetRuntimeState();
+        }
+
+        private void OnGameLoadingComplete(Colossal.Serialization.Entities.Purpose purpose, GameMode mode)
+            => Systems.CustomChirpApiSystem.SetAcceptingRequests(mode == GameMode.Game);
+
+        private static void ResetRuntimeState()
+        {
+            Systems.CustomChirpApiSystem.ResetForSession(false);
+            Utils.RuntimeChirpLocalization.Clear();
         }
     }
 }

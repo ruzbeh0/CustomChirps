@@ -1,28 +1,31 @@
 using Colossal.UI.Binding;
 using Game.UI.InGame;
 using HarmonyLib;
+using CustomChirps.Utils;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using Game.Common;
+using Game.Tools;
 using Unity.Collections;
 using Unity.Entities;
 
 namespace CustomChirps.UI
 {
-    [HarmonyPatch(typeof(ChirperUISystem), "UpdateChirps")]
+    [HarmonyPatch]
     internal static class UpdateChirps_FilterPatch
     {
-        private const string CustomChirpPrefix = "customchirps";
+        static MethodBase TargetMethod() => ChirperPatchContracts.UpdateChirps;
 
         private static readonly FieldInfo s_ChirpQueryField =
-            AccessTools.Field(typeof(ChirperUISystem), "m_ChirpQuery");
+            ChirperPatchContracts.Chirps;
 
         private static readonly MethodInfo s_GetSortedChirpsMethod =
-            AccessTools.Method(typeof(ChirperUISystem), "GetSortedChirps");
+            ChirperPatchContracts.GetSortedChirps;
 
         static bool Prefix(ChirperUISystem __instance, IJsonWriter binder)
         {
-            if (Mod.m_Setting == null || !Mod.m_Setting.hide_vanilla_chirps_in_chirper_panel)
+            if (Mod.m_Setting == null)
                 return true;
 
             if (s_ChirpQueryField == null || s_GetSortedChirpsMethod == null)
@@ -40,7 +43,7 @@ namespace CustomChirps.UI
                 for (int i = 0; i < sortedChirps.Length; i++)
                 {
                     var chirp = sortedChirps[i];
-                    if (IsCustomChirp(__instance, chirp))
+                    if (IsVisible(__instance, chirp, Mod.m_Setting.hide_vanilla_chirps_in_chirper_panel))
                         customChirps.Add(chirp);
                 }
 
@@ -58,11 +61,13 @@ namespace CustomChirps.UI
             return false;
         }
 
-        private static bool IsCustomChirp(ChirperUISystem chirperUISystem, Entity chirp)
+        private static bool IsVisible(ChirperUISystem chirperUISystem, Entity chirp, bool hideVanilla)
         {
+            var entities = chirperUISystem.EntityManager;
+            if (!entities.Exists(chirp) || entities.HasComponent<Deleted>(chirp) || entities.HasComponent<Temp>(chirp)) return false;
             var key = chirperUISystem.GetMessageID(chirp);
-            return !string.IsNullOrEmpty(key) &&
-                   key.StartsWith(CustomChirpPrefix, StringComparison.Ordinal);
+            return entities.Exists(chirp) && !entities.HasComponent<Deleted>(chirp) && !entities.HasComponent<Temp>(chirp) &&
+                   ChirpPresentationPolicy.ShowInPanel(key, hideVanilla);
         }
     }
 }

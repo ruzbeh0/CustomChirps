@@ -3,8 +3,10 @@ using Colossal.Logging;
 using CustomChirps.Utils;
 using Game;
 using Game.Citizens;
+using Game.Common;
 using Game.Prefabs;
 using Game.Triggers;
+using Game.Tools;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -65,12 +67,30 @@ namespace CustomChirps.Systems
             public string PortraitImageSource;
         }
 
-        private static readonly ConcurrentQueue<PendingRequest> s_requests = new ConcurrentQueue<PendingRequest>();
+        private static readonly ChirpRequestQueue<PendingRequest> s_requests = new ChirpRequestQueue<PendingRequest>();
         private const int MaxRequestsPerFrame = 512;
 
         // ======= Runtime state (main thread only) =======
         private Entity _chirpPrefabEntity;
         private bool _didInit;
+        private EntityQuery _chirpPrefabs;
+        private EntityQuery _chirperAccounts;
+
+        public static void SetAcceptingRequests(bool accepting) => s_requests.SetAccepting(accepting);
+
+        // Called on the main thread by the mod's load/dispose lifecycle.
+        public static void ResetForSession(bool acceptingRequests = true)
+        {
+            s_requests.Reset(acceptingRequests);
+            if (_instance != null && _instance.World.IsCreated)
+            {
+                _instance.Dependency.Complete();
+                _instance._chirpPrefabEntity = Entity.Null;
+                _instance._didInit = false;
+            }
+            RuntimeChirpTextBus.Clear();
+            CustomChirpImageSourceRegistry.Clear();
+        }
 
         // ======= Public API (thread-safe) =======
         public static void PostChirp(string text, DepartmentAccount dept, Entity targetEntity, string customSenderName = null)
@@ -236,17 +256,25 @@ namespace CustomChirps.Systems
         {
             base.OnCreate();
             _instance = this;
+            _chirpPrefabs = GetEntityQuery(ComponentType.ReadOnly<ChirpData>(), ComponentType.Exclude<Deleted>());
+            _chirperAccounts = GetEntityQuery(ComponentType.ReadOnly<ChirperAccountData>(), ComponentType.Exclude<Deleted>());
         }
 
         protected override void OnDestroy()
         {
-            if (ReferenceEquals(_instance, this)) _instance = null;
-            RuntimeChirpLocalization.Clear();
+            Dependency.Complete();
+            if (ReferenceEquals(_instance, this))
+            {
+                ResetForSession(false);
+                _instance = null;
+            }
             base.OnDestroy();
         }
 
         protected override void OnUpdate()
         {
+            var create = World.GetExistingSystemManaged<CreateChirpSystem>();
+            if (create == null || !create.Enabled) return;
             EnsureInit();
             if (!_didInit) return;
 
@@ -268,22 +296,25 @@ namespace CustomChirps.Systems
 
         private void EnsureInit()
         {
-            if (_didInit) return;
+            if (_didInit && EntityManager.Exists(_chirpPrefabEntity) &&
+                EntityManager.HasComponent<ChirpData>(_chirpPrefabEntity)) return;
+            _didInit = false;
+            _chirpPrefabEntity = Entity.Null;
 
             if (_chirpPrefabEntity == Entity.Null)
             {
                 try
                 {
-                    using var chirpPfs = EntityManager
-                        .CreateEntityQuery(ComponentType.ReadOnly<ChirpData>())
-                        .ToEntityArray(Allocator.Temp);
-                    if (chirpPfs.Length > 0) _chirpPrefabEntity = chirpPfs[0];
+                    using var chirpPfs = _chirpPrefabs.ToEntityArray(Allocator.Temp);
+                    for (int i = 0; i < chirpPfs.Length; i++)
+                        if (EntityManager.GetComponentData<ChirpData>(chirpPfs[i]).m_Archetype.Valid)
+                        { _chirpPrefabEntity = chirpPfs[i]; break; }
                 }
                 catch { /* ignore */ }
             }
 
             _didInit = _chirpPrefabEntity != Entity.Null;
-            _log.Info($"[CustomChirps] Api init - chirpPf={_didInit}, runtimeLocalization=true");
+            if (_didInit) _log.Info("[CustomChirps] API ready; runtime localization active.");
         }
 
         // ======= Main-thread processing =======
@@ -294,7 +325,9 @@ namespace CustomChirps.Systems
             if (req.SenderEntityOverride != Entity.Null)
             {
                 // Validate sender is a cim (has Citizen component)
-                if (!EntityManager.HasComponent<Citizen>(req.SenderEntityOverride))
+                if (!IsLiveEntity(req.SenderEntityOverride) || !EntityManager.HasComponent<Citizen>(req.SenderEntityOverride) ||
+                    (EntityManager.HasComponent<HealthProblem>(req.SenderEntityOverride) &&
+                        (EntityManager.GetComponentData<HealthProblem>(req.SenderEntityOverride).m_Flags & HealthProblemFlags.Dead) != 0))
                 {
                     _log.Warn("[CustomChirps] PostChirpFromEntity requires a cim (entity with Game.Citizens.Citizen component) as sender");
                     return;
@@ -306,13 +339,17 @@ namespace CustomChirps.Systems
                 senderAccount = ResolveDepartment(req.Dept);
             }
 
-            if (senderAccount == Entity.Null || _chirpPrefabEntity == Entity.Null)
+            if (!IsLiveEntity(senderAccount) || _chirpPrefabEntity == Entity.Null)
                 return;
+
+            Entity target = IsLiveEntity(req.Target) ? req.Target : Entity.Null;
+            Entity target2 = IsLiveEntity(req.Target2) ? req.Target2 : Entity.Null;
+            Entity target3 = IsLiveEntity(req.Target3) ? req.Target3 : Entity.Null;
 
             // Compose final text (keep your existing formatting; below is the same minimal link insert)
             string finalText = req.Text ?? string.Empty;
-            if ((req.Target != Entity.Null || req.Target2 != Entity.Null || req.Target3 != Entity.Null) && finalText.IndexOf("{LINK_", StringComparison.Ordinal) < 0)
-                finalText += " {LINK_1}";
+            if ((target != Entity.Null || target2 != Entity.Null || target3 != Entity.Null) && finalText.IndexOf("{LINK_", StringComparison.Ordinal) < 0)
+                finalText += target != Entity.Null ? " {LINK_1}" : target2 != Entity.Null ? " {LINK_2}" : " {LINK_3}";
 
             // 1) Collision-resistant key
             var portraitImageSource = req.PortraitImageSource;
@@ -337,15 +374,15 @@ namespace CustomChirps.Systems
             {
                 Key = new Unity.Collections.FixedString512Bytes(key),
                 Sender = senderAccount,
-                Target = req.Target,
-                Target2 = req.Target2,
-                Target3 = req.Target3,
-                OverrideSenderName = new Unity.Collections.FixedString128Bytes(req.CustomSenderName ?? ""),
+                Target = target,
+                Target2 = target2,
+                Target3 = target3,
                 DisplayMode = req.DisplayMode
             };
+            payload.OverrideSenderName.CopyFromTruncated(req.CustomSenderName ?? "");
 
             var em = EntityManager;
-            var marker = RuntimeChirpTextBus.CreateMarker(em, req.Target, req.Target2, req.Target3, out var token);
+            var marker = RuntimeChirpTextBus.CreateMarker(em, target, target2, target3, out var token);
             RuntimeChirpTextBus.AddPendingByToken(token, in payload);
 
             var data = new ChirpCreationData
@@ -360,6 +397,7 @@ namespace CustomChirps.Systems
             var job = new EnqueueChirpJob { Writer = queue.AsParallelWriter(), Data = data };
             var writerHandle = job.Schedule(deps);
             create.AddQueueWriter(writerHandle);
+            Dependency = JobHandle.CombineDependencies(Dependency, writerHandle);
         }
 
         private struct EnqueueChirpJob : IJob
@@ -374,6 +412,9 @@ namespace CustomChirps.Systems
         }
 
         // ======= Helpers =======
+        private bool IsLiveEntity(Entity entity)
+            => entity != Entity.Null && EntityManager.Exists(entity) &&
+                !EntityManager.HasComponent<Deleted>(entity) && !EntityManager.HasComponent<Temp>(entity);
         private static readonly Dictionary<DepartmentAccount, string> s_DepartmentPrefabNames = new()
         {
             { DepartmentAccount.Electricity,                   "ElectricityChirperAccount" },
@@ -398,17 +439,17 @@ namespace CustomChirps.Systems
 
         private static Entity ResolveDepartment(DepartmentAccount dept)
         {
-            var world = World.DefaultGameObjectInjectionWorld;
+            var world = _instance?.World;
             if (world == null) return Entity.Null;
 
             var em = world.EntityManager;
             var prefabSystem = world.GetExistingSystemManaged<PrefabSystem>();
+            if (prefabSystem == null) return Entity.Null;
 
             if (!s_DepartmentPrefabNames.TryGetValue(dept, out var wantedName) || string.IsNullOrEmpty(wantedName))
                 return Entity.Null;
 
-            using var accounts = em.CreateEntityQuery(ComponentType.ReadOnly<ChirperAccountData>())
-                                   .ToEntityArray(Allocator.Temp);
+            using var accounts = _instance._chirperAccounts.ToEntityArray(Allocator.Temp);
 
             for (int i = 0; i < accounts.Length; i++)
             {

@@ -1,60 +1,45 @@
-﻿using CustomChirps.Utils;
+using Colossal.UI.Binding;
+using CustomChirps.Utils;
 using Game.Common;
 using Game.UI.InGame;
 using HarmonyLib;
 using System.Reflection;
-using Unity.Collections;
-using Unity.Entities;
-using UnityEngine.InputSystem;
-
-// aliases
-using TriggerChirp = Game.Triggers.Chirp;
+using Game.Tools;
 
 namespace CustomChirps.UI
 {
-    [HarmonyPatch(typeof(ChirperUISystem), "PublishAddedChirps")]
+    [HarmonyPatch]
     internal static class PublishAddedChirps_FilterPatch
     {
-        static void Prefix(ChirperUISystem __instance)
+        static MethodBase TargetMethod() => ChirperPatchContracts.PublishAddedChirps;
+
+        static bool Prefix(ChirperUISystem __instance)
         {
-            if (!Mod.m_Setting.disable_vanilla_chirps)
+            if (Mod.m_Setting == null) return true;
+            bool suppressVanilla = Mod.m_Setting.disable_vanilla_chirps;
+            var query = (Unity.Entities.EntityQuery)ChirperPatchContracts.CreatedChirps.GetValue(__instance);
+            using var created = ChirperPatchContracts.Sort(__instance, query);
+            var binding = (RawEventBinding)ChirperPatchContracts.AddedBinding.GetValue(__instance);
+            var entities = __instance.EntityManager;
+            for (int i = 0; i < created.Length; i++)
             {
-                return;
-            }
-            // 1) get the exact query the UI uses for "new chirps"
-            var fQuery = AccessTools.Field(typeof(ChirperUISystem), "m_CreatedChirpQuery");
-            var createdQuery = (EntityQuery)fQuery.GetValue(__instance);
-
-            if (createdQuery.IsEmptyIgnoreFilter)
-                return;
-
-            var em = __instance.EntityManager;
-            var list = createdQuery.ToEntityArray(Allocator.Temp); // snapshot so we can mutate
-
-            try
-            {
-                foreach (var e in list)
+                var entity = created[i];
+                if (!entities.Exists(entity) || entities.HasComponent<Deleted>(entity) || entities.HasComponent<Temp>(entity)) continue;
+                string messageId = __instance.GetMessageID(entity);
+                // Resolving an abandoned custom marker may invalidate its
+                // chirp; never serialize a row captured before that decision.
+                if (!entities.Exists(entity) || entities.HasComponent<Deleted>(entity) || entities.HasComponent<Temp>(entity)) continue;
+                if (ChirpPresentationPolicy.PublishNotification(messageId, suppressVanilla))
                 {
-                    // 2) build the same message id the UI will use
-                    var key = __instance.GetMessageID(e);
-                    if (key.StartsWith("customchirps"))
-                        continue;
-
-                    // 3) remove from "new" set right now so vanilla code won't see it
-                    if (!em.HasComponent<Deleted>(e))
-                        em.AddComponent<Deleted>(e);
-                    if (em.HasComponent<Created>(e))
-                        em.RemoveComponent<Created>(e);
-                    if (em.HasComponent<Updated>(e))
-                        em.RemoveComponent<Updated>(e);
-
-                    //Mod.log.Info($"[Chirp/Filtered@Publish] entity={e} key={key}");
+                    var writer = binding.EventBegin();
+                    __instance.BindChirp(writer, entity, true);
+                    binding.EventEnd();
                 }
+                // Suppress only the event, preserving panel/history and Updated.
+                if (ChirpPresentationPolicy.ConsumeCreated(messageId, suppressVanilla) && entities.HasComponent<Created>(entity))
+                    entities.RemoveComponent<Created>(entity);
             }
-            finally
-            {
-                list.Dispose();
-            }
+            return false;
         }
     }
 }

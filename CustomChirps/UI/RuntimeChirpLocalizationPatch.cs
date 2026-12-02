@@ -1,12 +1,14 @@
 using Colossal.Localization;
 using CustomChirps.Utils;
 using HarmonyLib;
+using System.Reflection;
 
 namespace CustomChirps.UI
 {
-    [HarmonyPatch(typeof(LocalizationDictionary), nameof(LocalizationDictionary.TryGetValue))]
+    [HarmonyPatch]
     internal static class RuntimeChirpLocalizationPatch
     {
+        static MethodBase TargetMethod() => ChirperPatchContracts.LocalizationLookup;
         [HarmonyPriority(Priority.First)]
         public static bool Prefix(string entryID, ref string value, ref bool __result)
         {

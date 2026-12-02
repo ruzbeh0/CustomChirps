@@ -5,11 +5,8 @@ namespace CustomChirps.Utils
 {
     internal static class RuntimeChirpLocalization
     {
-        private const int WindowSize = 144;
-
         private static readonly object s_lock = new object();
         private static readonly Dictionary<string, string> s_entries = new Dictionary<string, string>(StringComparer.Ordinal);
-        private static readonly LinkedList<string> s_keys = new LinkedList<string>();
 
         public static void Add(string key, string value)
         {
@@ -18,21 +15,7 @@ namespace CustomChirps.Utils
 
             lock (s_lock)
             {
-                if (s_entries.Remove(key))
-                    s_keys.Remove(key);
-
-                while (s_keys.Count >= WindowSize)
-                {
-                    var oldest = s_keys.First;
-                    if (oldest == null)
-                        break;
-
-                    s_entries.Remove(oldest.Value);
-                    s_keys.RemoveFirst();
-                }
-
                 s_entries[key] = value;
-                s_keys.AddLast(key);
             }
         }
 
@@ -49,8 +32,23 @@ namespace CustomChirps.Utils
             lock (s_lock)
             {
                 s_entries.Clear();
-                s_keys.Clear();
             }
         }
+
+        // Retention follows actual chirp/pending-payload lifetime. A FIFO count
+        // must not remove text while the game's panel can still display it.
+        public static void Retain(ISet<string> retainedKeys)
+        {
+            if (retainedKeys == null) throw new ArgumentNullException(nameof(retainedKeys));
+            lock (s_lock)
+            {
+                var stale = new List<string>();
+                foreach (var key in s_entries.Keys)
+                    if (!retainedKeys.Contains(key)) stale.Add(key);
+                foreach (var key in stale) s_entries.Remove(key);
+            }
+        }
+
+        internal static int Count { get { lock (s_lock) return s_entries.Count; } }
     }
 }

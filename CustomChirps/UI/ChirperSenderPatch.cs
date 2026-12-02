@@ -2,19 +2,22 @@
 using Colossal.UI.Binding;
 using CustomChirps.Components;
 using CustomChirps.Systems;
+using CustomChirps.Utils;
 using Game.Common;
 using Game.UI;
 using Game.UI.InGame;
 using Game.UI.Localization;
 using HarmonyLib;
+using System.Reflection;
 using Unity.Entities;
 
 namespace CustomChirps.UI
 {
     // BindChirpSender is private; use string literal in the Harmony attribute.
-    [HarmonyPatch(typeof(ChirperUISystem), "BindChirpSender")]
+    [HarmonyPatch]
     public static class ChirperSenderPatch
     {
+        static MethodBase TargetMethod() => ChirperPatchContracts.BindSender;
         // Matches: private void BindChirpSender(IJsonWriter binder, Entity entity)
         public static bool Prefix(ChirperUISystem __instance, IJsonWriter binder, Entity entity)
         {
@@ -27,16 +30,17 @@ namespace CustomChirps.UI
                 em.HasComponent<Game.Triggers.Chirp>(entity))
             {
                 var chirp = em.GetComponentData<Game.Triggers.Chirp>(entity);
+                var sender = IsLiveSender(em, chirp.m_Sender) ? chirp.m_Sender : Entity.Null;
 
                 // Write the sender row ourselves with the custom title, then skip vanilla.
                 binder.TypeBegin("chirper.ChirpSender");
                 binder.PropertyName("entity");
-                binder.Write(chirp.m_Sender);
+                binder.Write(sender);
 
                 binder.PropertyName("link");
                 __instance.BindChirpLink(
                     binder,
-                    chirp.m_Sender,
+                    sender,
                     NameSystem.Name.CustomName(payload.OverrideSenderName.ToString())
                 );
                 binder.TypeEnd();
@@ -52,15 +56,16 @@ namespace CustomChirps.UI
                 if (ov.Name.Length > 0)
                 {
                     var chirp = em.GetComponentData<Game.Triggers.Chirp>(entity);
+                    var sender = IsLiveSender(em, chirp.m_Sender) ? chirp.m_Sender : Entity.Null;
 
                     binder.TypeBegin("chirper.ChirpSender");
                     binder.PropertyName("entity");
-                    binder.Write(chirp.m_Sender);
+                    binder.Write(sender);
 
                     binder.PropertyName("link");
                     __instance.BindChirpLink(
                         binder,
-                        chirp.m_Sender,
+                        sender,
                         NameSystem.Name.CustomName(ov.Name.ToString())
                     );
                     binder.TypeEnd();
@@ -72,19 +77,9 @@ namespace CustomChirps.UI
             // No override → let vanilla build the title.
             return true;
         }
-    }
 
-    [HarmonyPatch(typeof(ChirperUISystem), "BindChirpSender")]
-    [HarmonyPriority(Priority.Last)]                 // run after other prefixes
-    // [HarmonyAfter("your.harmony.id.if.you.use.one")]  // optional: ensure ordering vs other mods
-    internal static class BindChirpSender_ClearTags_Prefix
-    {
-        // Note: void Prefix (can't skip original)
-        static void Prefix(ChirperUISystem __instance, Entity entity /* keep any other original args */)
-        {
-            var em = __instance.EntityManager;
-            if (em.HasComponent<Created>(entity)) em.RemoveComponent<Created>(entity);
-            if (em.HasComponent<Updated>(entity)) em.RemoveComponent<Updated>(entity);
-        }
+        private static bool IsLiveSender(EntityManager manager, Entity sender)
+            => sender != Entity.Null && manager.Exists(sender) && !manager.HasComponent<Deleted>(sender) &&
+                !manager.HasComponent<Game.Tools.Temp>(sender);
     }
 }
